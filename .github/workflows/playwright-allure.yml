@@ -21,6 +21,8 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: playwright-on-demand-${{ github.ref }}
@@ -31,6 +33,8 @@ jobs:
     name: Run Playwright tests
     timeout-minutes: 60
     runs-on: ubuntu-latest
+    outputs:
+      report: ${{ steps.generate.outputs.ready }}
     steps:
       - uses: actions/checkout@v4
 
@@ -66,8 +70,11 @@ jobs:
           java-version: '17'
 
       - name: Generate Allure report
+        id: generate
         if: ${{ !cancelled() && hashFiles('allure-results/**') != '' }}
-        run: npx --yes allure-commandline@2.46.2 generate allure-results --clean -o allure-report
+        run: |
+          npx --yes allure-commandline@2.46.2 generate allure-results --clean -o allure-report
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload Allure report
         if: ${{ !cancelled() }}
@@ -92,3 +99,32 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 30
+
+  deploy:
+    name: Deploy Allure report to GitHub Pages
+    needs: test
+    if: ${{ !cancelled() && needs.test.outputs.report == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: allure-report
+          path: allure-report
+
+      - name: Disable Jekyll processing
+        run: touch allure-report/.nojekyll
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: allure-report
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
