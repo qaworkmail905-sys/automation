@@ -63,7 +63,7 @@ jobs:
           fi
           npx playwright test "${ARGS[@]}"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: ${{ !cancelled() }}
         with:
           distribution: temurin
@@ -118,8 +118,6 @@ jobs:
         run: touch allure-report/.nojekyll
 
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:
