@@ -1,4 +1,4 @@
-name: Playwright Tests (On Demand)
+name: Playwright Tests (Allure)
 
 on:
   workflow_dispatch:
@@ -20,12 +20,10 @@ on:
         type: string
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: playwright-on-demand-${{ github.ref }}
+  group: playwright-allure-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -51,8 +49,8 @@ jobs:
 
       - name: Run Playwright tests
         env:
-          PROJECT: ${{ inputs.project }}
-          GREP: ${{ inputs.grep }}
+          PROJECT: ${{ github.event.inputs.project || 'all' }}
+          GREP: ${{ github.event.inputs.grep || '' }}
         run: |
           ARGS=()
           if [ "$PROJECT" != "all" ]; then
@@ -101,28 +99,90 @@ jobs:
           retention-days: 30
 
   deploy:
-    name: Deploy Allure report to GitHub Pages
+    name: Publish Allure report
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.report == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
+      - name: Check out existing reports
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: site
+
+      - name: Prepare site directory
+        run: |
+          mkdir -p site/reports
+          rm -rf site/.git
+          touch site/.nojekyll
+
+      - name: Set report folder name
+        id: meta
+        run: echo "folder=$(date -u +%Y-%m-%d)-run-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@v4
         with:
           name: allure-report
-          path: allure-report
+          path: site/reports/${{ steps.meta.outputs.folder }}
 
-      - name: Disable Jekyll processing
-        run: touch allure-report/.nojekyll
+      - name: Build reports index
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
 
-      - uses: actions/configure-pages@v5
+          const reportsDir = 'site/reports';
+          const dirs = fs
+            .readdirSync(reportsDir, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => entry.name)
+            .sort()
+            .reverse();
 
-      - uses: actions/upload-pages-artifact@v3
+          const latest = dirs[0];
+          const items = dirs
+            .map((dir) => `        <li><a href="reports/${dir}/">${dir}</a></li>`)
+            .join('\n');
+
+          const html = `<!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Playwright Allure Reports</title>
+            <style>
+              body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 720px; padding: 0 1rem; color: #1f2328; }
+              h1 { margin-bottom: .25rem; }
+              p { color: #57606a; }
+              .latest { display: inline-block; margin: 1rem 0 2rem; padding: .6rem 1rem; background: #1f6feb; color: #fff; text-decoration: none; border-radius: 6px; }
+              .latest:hover { background: #1158c7; }
+              ul { line-height: 1.9; }
+            </style>
+          </head>
+          <body>
+            <h1>Playwright Allure Reports</h1>
+            <p>Reports are published automatically after each run.</p>
+            <a class="latest" href="reports/${latest}/">Open latest report</a>
+            <h2>All reports</h2>
+            <ul>
+          ${items}
+            </ul>
+          </body>
+          </html>
+          `;
+
+          fs.writeFileSync('site/index.html', html);
+          NODE
+
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: allure-report
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
+          commit_message: Publish Allure report ${{ steps.meta.outputs.folder }}
